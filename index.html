@@ -246,6 +246,23 @@
     .result-side { align-items: stretch; text-align: center; }
     .result-side .rule { margin: 4px auto 6px; }
   }
+  /* Share buttons: one per app, with the app's logo */
+  .share-title { margin-top: 2px; }
+  .share-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .share-btn {
+    display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 12px;
+    border-radius: var(--radius-md); border: 1px solid var(--ink-100); background: #fff;
+    box-shadow: var(--shadow-sm); text-align: left;
+  }
+  .share-btn:active { border-color: var(--gold-500); background: var(--gold-100); }
+  .share-btn .logo { flex: none; width: 36px; height: 36px; border-radius: 9px; display: block; }
+  .share-btn.story .logo { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--gold-500); }
+  .share-btn .app { display: block; font-weight: 700; font-size: 16px; line-height: 1.15; color: var(--ink-900); }
+  .share-btn .kind { display: block; font: 500 11px/1.3 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-500); }
+  .share-hint {
+    margin: 0; padding: 10px 14px; border-radius: var(--radius-md); background: var(--forest-50);
+    border-left: 3px solid var(--gold-500); color: var(--forest-800); font-size: 15px; font-weight: 600;
+  }
   .busy {
     position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 18px; background: rgba(247, 244, 236, .94); color: var(--forest-800); font: 600 26px/1.2 var(--font-display);
@@ -380,18 +397,18 @@
     <div class="result-figure"><img id="resultImg" alt="Your NKUHT photo strip"></div>
     <div class="result-side">
       <div class="eyebrow">Step 3 of 3</div>
-      <h1>Your photo strip is ready</h1>
+      <h1>Your strip is ready</h1>
       <div class="rule"></div>
-      <p class="lead">Save it to your Photos, or download the PNG file.</p>
-      <button class="btn btn-lg btn-forest" id="saveBtn">
+      <div class="eyebrow share-title">Share to social media</div>
+      <div class="share-grid" id="shareGrid"></div>
+      <p class="share-hint" id="shareHint" hidden></p>
+      <button class="btn btn-outline" id="downloadBtn">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-        Save to Photos
+        Download PNG
       </button>
-      <p class="fine">In the menu that opens, choose “Save Image”.</p>
-      <button class="btn btn-lg btn-outline" id="downloadBtn">Download PNG</button>
       <button class="btn btn-text" id="startOverBtn">Start over for the next guest</button>
       <p class="fine" id="resultMeta"></p>
-      <p class="fine">Your photos stay on this device. Nothing is uploaded.</p>
+      <p class="fine">The booth never uploads photos. They leave this iPad only when you share them.</p>
     </div>
     <div class="busy" id="busy" hidden><div class="spinner"></div>Creating your photo strip…</div>
   </section>
@@ -419,10 +436,10 @@
     </div>
     <div class="group">
       <div class="eyebrow">Preview</div>
-      <label class="switch-row">Mirror the live preview
+      <label class="switch-row">Mirror the camera
         <input type="checkbox" id="mirrorToggle"><span class="switch"></span>
       </label>
-      <p class="fine">Saved photos are never mirrored, so text reads correctly.</p>
+      <p class="fine">When on, the preview and the finished photos are both mirrored, like a mirror. Text in the photos will read backwards.</p>
     </div>
     <div class="group" id="displayGroup">
       <div class="eyebrow">Display</div>
@@ -441,8 +458,9 @@
       </div>
     </div>
     <div class="group">
-      <p class="fine">Privacy: photos are kept only in this browser's memory and are never uploaded or stored online.
-        The booth remembers only your camera choice and mirror setting on this iPad.</p>
+      <p class="fine">Privacy: photos are kept only in this browser's memory. The booth itself never uploads them;
+        a strip leaves the iPad only when a guest shares it through the share menu. Shared posts go from the accounts
+        signed in to those apps on this iPad. The booth remembers only your camera choice and mirror setting.</p>
     </div>
   </div>
 </aside>
@@ -481,7 +499,7 @@ const ui = {
   shootControls: $('shootControls'), shootHint: $('shootHint'), shutter: $('shutterBtn'),
   reviewControls: $('reviewControls'), reviewHint: $('reviewHint'), retake: $('retakeBtn'), approve: $('approveBtn'),
   camMsg: $('camMsg'), camMsgTitle: $('camMsgTitle'), camMsgText: $('camMsgText'), camRetry: $('camRetryBtn'),
-  resultImg: $('resultImg'), resultMeta: $('resultMeta'), save: $('saveBtn'), download: $('downloadBtn'),
+  resultImg: $('resultImg'), resultMeta: $('resultMeta'), shareGrid: $('shareGrid'), shareHint: $('shareHint'), download: $('downloadBtn'),
   startOver: $('startOverBtn'), busy: $('busy'),
   settingsBtn: $('settingsBtn'), drawer: $('drawer'), scrim: $('scrim'), closeSettings: $('closeSettingsBtn'),
   select: $('cameraSelect'), restartCam: $('restartCamBtn'), readout: $('readout'),
@@ -501,6 +519,7 @@ const booth = {
   phase: 'idle',                   // idle | countdown | review
   pending: null, pendingUrl: null, // the photo just taken, waiting for "keep" or "retake"
   resultBlob: null, resultUrl: null, resultName: '',
+  shareBlob: null, shareName: '',  // a JPEG copy for social media (smaller; apps re-compress anyway)
 };
 
 // Small helpers for remembering settings (works even if storage is blocked)
@@ -735,14 +754,20 @@ function updateShutter() {
   ui.shutter.disabled = !stream || booth.phase !== 'idle';
 }
 
-// Copies the current video frame at the camera's full resolution
+// Copies the current video frame at the camera's full resolution.
+// With Mirror on, the photo is flipped like the preview, so the strip matches what guests saw.
 function grabFrame() {
   const w = ui.video.videoWidth, h = ui.video.videoHeight;
   if (!stream || !w || !h) return null;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
-  canvas.getContext('2d').drawImage(ui.video, 0, 0, w, h);
+  const ctx = canvas.getContext('2d');
+  if (ui.mirror.checked) {
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(ui.video, 0, 0, w, h);
   return canvas;
 }
 function toBlob(canvas, type, quality) {
@@ -779,7 +804,7 @@ async function takePhoto() {
   } catch (e) {
     logError('Could not show the photo', e);
   }
-  log(`Photo ${booth.index + 1} taken: ${shot.width}x${shot.height} px.`, 'ok');
+  log(`Photo ${booth.index + 1} taken: ${shot.width}x${shot.height} px${ui.mirror.checked ? ', mirrored' : ''}.`, 'ok');
   setPhase('review');
 }
 
@@ -878,6 +903,8 @@ async function finishStrip() {
     booth.resultUrl = URL.createObjectURL(blob);
     booth.resultName = `NKUHT-photobooth-${fileStamp(new Date())}.png`;
     ui.resultImg.src = booth.resultUrl;
+    booth.shareBlob = await toBlob(out, 'image/jpeg', 0.92);
+    booth.shareName = booth.resultName.replace(/\.png$/, '.jpg');
     ui.resultMeta.textContent = `${out.width} × ${out.height} px · PNG · ${(blob.size / 1024 / 1024).toFixed(1)} MB`;
     log(`Strip ready: ${out.width}x${out.height} px PNG, ${(blob.size / 1024 / 1024).toFixed(1)} MB (in memory only).`, 'ok');
     out.width = out.height = 0;
@@ -891,21 +918,76 @@ async function finishStrip() {
   }
 }
 
-// Opens the iPad share menu ("Save Image" puts it in Photos); falls back to a download
-async function saveToPhotos() {
-  if (!booth.resultBlob) return;
-  const file = new File([booth.resultBlob], booth.resultName, { type: 'image/png' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-      log('Share menu finished.', 'ok');
-    } catch (e) {
-      if (e.name === 'AbortError') log('Share menu closed without saving.');
-      else { logError('Sharing failed, downloading instead', e); downloadPng(); }
-    }
-  } else {
+// ----- Sharing to social media -----
+// A web page cannot put a photo straight into an app's post or story screen. Each button
+// opens the iPad share menu with the strip attached and says which app (and option) to tap.
+// Logos are drawn here in the page, so nothing is loaded from other websites.
+const LOGOS = {
+  facebook: () => '<svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#0866FF"/>' +
+    '<path fill="#fff" d="M13.4 23.7v-8.9h3l.5-3.6h-3.5V8.9c0-1 .3-1.8 1.8-1.8h1.9V3.9c-.3 0-1.5-.1-2.8-.1-2.7 0-4.6 1.7-4.6 4.7v2.7H6.6v3.6h3.1v8.9z"/></svg>',
+  instagram: (n) => `<svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="igg${n}" x1="0" y1="1" x2="1" y2="0">` +
+    '<stop offset="0" stop-color="#FEDA75"/><stop offset=".3" stop-color="#FA7E1E"/><stop offset=".55" stop-color="#D62976"/>' +
+    '<stop offset=".8" stop-color="#962FBF"/><stop offset="1" stop-color="#4F5BD5"/></linearGradient></defs>' +
+    `<rect width="24" height="24" rx="6" fill="url(#igg${n})"/>` +
+    '<rect x="5" y="5" width="14" height="14" rx="4" fill="none" stroke="#fff" stroke-width="1.8"/>' +
+    '<circle cx="12" cy="12" r="3.4" fill="none" stroke="#fff" stroke-width="1.8"/><circle cx="16.1" cy="7.9" r="1" fill="#fff"/></svg>',
+  x: () => '<svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#000"/>' +
+    '<g transform="translate(4.6 4.6) scale(.62)"><path fill="#fff" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></g></svg>',
+  threads: () => '<svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#000"/>' +
+    '<g transform="translate(3.6 3.6) scale(.7)"><path fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" ' +
+    'd="M19 8.3C17.8 5.1 15.2 3.5 12 3.5 7 3.5 4 7 4 12s3 8.5 8 8.5c3.6 0 6.6-2.1 6.6-5.5 0-3.2-2.8-4.4-6-4.2-2.4.2-3.8 1.4-3.7 3 .1 1.6 1.7 2.4 3.4 2.3 2.5-.2 3.7-2.1 3.4-5.5-.3-2.7-1.8-3.6-3.5-3.6-1.3 0-2.3.5-2.9 1.4"/></g></svg>',
+};
+const SHARE_TARGETS = [
+  { app: 'Facebook', kind: 'Post', logo: 'facebook', hint: 'tap Facebook, then Post' },
+  { app: 'Facebook', kind: 'Story', logo: 'facebook', hint: 'tap Facebook, then choose Your story at the top' },
+  { app: 'X', kind: 'Post', logo: 'x', hint: 'tap X, then Post' },
+  { app: 'Threads', kind: 'Post', logo: 'threads', hint: 'tap Threads, then Post' },
+  { app: 'Instagram', kind: 'Post', logo: 'instagram', hint: 'tap Instagram, then Feed' },
+  { app: 'Instagram', kind: 'Story', logo: 'instagram', hint: 'tap Instagram, then Story' },
+];
+SHARE_TARGETS.forEach((t, i) => {
+  const b = document.createElement('button');
+  b.className = 'share-btn' + (t.kind === 'Story' ? ' story' : '');
+  b.setAttribute('aria-label', `Share to ${t.app} ${t.kind.toLowerCase()}`);
+  b.innerHTML = LOGOS[t.logo](i) + '<span><span class="app"></span><span class="kind"></span></span>';
+  b.querySelector('.app').textContent = t.app;
+  b.querySelector('.kind').textContent = t.kind;
+  b.addEventListener('click', () => shareTo(t));
+  ui.shareGrid.appendChild(b);
+});
+
+let shareHintTimer = 0;
+function showShareHint(text) {
+  ui.shareHint.textContent = text;
+  ui.shareHint.hidden = false;
+  clearTimeout(shareHintTimer);
+  shareHintTimer = setTimeout(() => (ui.shareHint.hidden = true), 20000);
+}
+
+async function shareTo(target) {
+  if (!booth.shareBlob) return;
+  const file = new File([booth.shareBlob], booth.shareName, { type: 'image/jpeg' });
+  if (!(navigator.canShare && navigator.canShare({ files: [file] }))) {
+    showShareHint('Sharing is not available in this browser. The PNG will download instead; post it from Photos or Files.');
     log('This browser cannot share files; downloading instead.', 'warn');
     downloadPng();
+    return;
+  }
+  // Must run straight from the tap, or Safari blocks the share menu
+  showShareHint(`${target.app} ${target.kind.toLowerCase()}: in the menu, ${target.hint}. Don't see it? Swipe the app row or tap More.`);
+  log(`Share menu opened for ${target.app} ${target.kind}.`);
+  try {
+    await navigator.share({ files: [file] });
+    log('Share menu finished.', 'ok');
+    showShareHint('Shared. Tap another app to share again.');
+  } catch (e) {
+    if (e.name === 'AbortError') {
+      log('Share menu closed without sharing.');
+      ui.shareHint.hidden = true;
+    } else {
+      logError('Sharing failed', e);
+      showShareHint('Sharing did not work. Try again, or use Download PNG.');
+    }
   }
 }
 
@@ -925,6 +1007,8 @@ function startOver() {
   if (booth.resultUrl) URL.revokeObjectURL(booth.resultUrl);
   booth.resultBlob = null;
   booth.resultUrl = null;
+  booth.shareBlob = null;
+  ui.shareHint.hidden = true;
   ui.resultImg.removeAttribute('src');
   resetSession();
   log('Start over: ready for the next guest.');
@@ -1219,7 +1303,6 @@ ui.retake.addEventListener('click', retakePhoto);
 ui.approve.addEventListener('click', approvePhoto);
 ui.changeFrame.addEventListener('click', changeFrame);
 ui.camRetry.addEventListener('click', () => startCamera(store.get(SAVED.cameraId) || undefined, true));
-ui.save.addEventListener('click', saveToPhotos);
 ui.download.addEventListener('click', downloadPng);
 ui.startOver.addEventListener('click', startOver);
 
